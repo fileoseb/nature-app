@@ -1,0 +1,333 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>Nature Sounds</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; font-family:-apple-system, sans-serif; }
+  body {
+    min-height:100vh; display:flex; flex-direction:column;
+    align-items:center; gap:18px;
+    background:linear-gradient(160deg,#1a2a3a,#0d1b2a);
+    color:#eef; padding:20px; text-align:center; padding-bottom:40px;
+  }
+  h1 { font-size:20px; font-weight:300; letter-spacing:2px; opacity:.8; }
+  h2 { font-size:15px; font-weight:600; opacity:.7; margin-top:10px; text-transform:uppercase; letter-spacing:1px; }
+  .scene { font-size:56px; transition:opacity 1.5s; min-height:66px; }
+  .scene-nom { font-size:18px; opacity:.9; min-height:24px; }
+  .progress {
+    width:100%; max-width:340px; height:8px; border-radius:10px;
+    background:rgba(255,255,255,.12); overflow:hidden;
+  }
+  .progress > div {
+    height:100%; width:0%; border-radius:10px;
+    background:linear-gradient(90deg,#8fd6a8,#5ab0d6); transition:width .5s linear;
+  }
+  .timer { font-size:14px; opacity:.6; }
+  .btns { display:flex; gap:12px; width:100%; max-width:340px; }
+  button {
+    padding:15px; border-radius:50px; border:none;
+    font-size:15px; font-weight:600; color:#fff;
+  }
+  button:active { opacity:.7; }
+  button:disabled { background:#555; opacity:.5; }
+  .play { flex:1; background:#5ab87a; }
+  .stop { flex:1; background:#e05a5a; }
+
+  /* Options de boucle */
+  .loop-opts { display:flex; gap:8px; flex-wrap:wrap; justify-content:center; width:100%; max-width:340px; }
+  .loop-opts button {
+    flex:1; min-width:70px; padding:10px 6px; border-radius:14px;
+    background:rgba(255,255,255,.1); border:1px solid rgba(255,255,255,.15);
+    font-size:13px; font-weight:500; color:#eef;
+  }
+  .loop-opts button.sel { background:rgba(120,200,160,.3); border-color:rgba(120,200,160,.7); }
+
+  /* Réveils */
+  .reveils { width:100%; max-width:340px; display:flex; flex-direction:column; gap:10px; }
+  .reveil {
+    background:rgba(255,255,255,.07); border:1px solid rgba(255,255,255,.15);
+    border-radius:16px; padding:14px; display:flex; flex-direction:column; gap:8px;
+  }
+  .reveil .lignes { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+  .reveil input[type=time] {
+    background:rgba(0,0,0,.3); border:1px solid rgba(255,255,255,.2);
+    color:#eef; border-radius:10px; padding:8px; font-size:18px;
+  }
+  .jours { display:flex; gap:5px; }
+  .jours button {
+    width:34px; padding:7px 0; border-radius:10px; font-size:11px;
+    background:rgba(255,255,255,.08); border:1px solid rgba(255,255,255,.15); color:#cdd;
+    font-weight:600;
+  }
+  .jours button.sel { background:#5ab87a; color:#fff; border-color:#5ab87a; }
+  .reveil .actions { display:flex; gap:8px; }
+  .reveil .actions button { padding:8px 14px; font-size:12px; border-radius:10px; background:rgba(255,255,255,.12); }
+  .reveil .actions .del { background:#b05a5a; }
+  .ajouter { background:#5ab0d6; width:100%; max-width:340px; padding:14px; }
+  .petit { font-size:12px; opacity:.5; max-width:340px; }
+</style>
+</head>
+<body>
+<h1>🌿 NATURE SOUNDS</h1>
+
+<h2>Composition</h2>
+<div class="scene" id="scene">🌲</div>
+<div class="scene-nom" id="sceneNom">Prêt à démarrer</div>
+<div class="progress"><div id="barre"></div></div>
+<div class="timer" id="timer">1:00</div>
+<div class="btns">
+  <button class="play" id="play" onclick="demarrer()">▶ Démarrer</button>
+  <button class="stop" id="stop" onclick="toutArreter(true)" disabled>⏹ Stop</button>
+</div>
+
+<h2>🔁 Répéter toutes les</h2>
+<div class="loop-opts" id="loopOpts">
+  <button data-min="0" class="sel">1 seule fois</button>
+  <button data-min="5">5 min</button>
+  <button data-min="15">15 min</button>
+  <button data-min="30">30 min</button>
+  <button data-min="60">1 h</button>
+</div>
+<div class="petit" id="loopInfo">Lecture unique</div>
+
+<h2>⏰ Mes réveils</h2>
+<div class="reveils" id="listeReveils"></div>
+<button class="ajouter" onclick="ajouterReveil()">＋ Ajouter un réveil</button>
+<div class="petit">⚠️ Garde l'app ouverte (écran allumé) pour que les réveils fonctionnent. Réveil en douceur : le volume monte progressivement sur 60 secondes. 🌅</div>
+
+<script>
+const ctx = new (window.AudioContext || window.webkitAudioContext)();
+const master = ctx.createGain(); master.gain.value = 1; master.connect(ctx.destination);
+let fonduEnCours = null;
+
+let actifs = [], timers = [], chrono = null, tempsFin = 0;
+let loopMinutes = 0;
+let loopTimer = null;
+const JOURS = ['L','M','M','J','V','S','D'];
+
+/* ============ MOTEUR SONORE ============ */
+function bruitBlanc() {
+  const buf = ctx.createBuffer(1, ctx.sampleRate*2, ctx.sampleRate);
+  const d = buf.getChannelData(0);
+  for (let i=0;i<d.length;i++) d[i]=Math.random()*2-1;
+  return buf;
+}
+function couche(filtreHz, volCible, fonduIn, duree) {
+  const g = ctx.createGain();
+  g.gain.setValueAtTime(0, ctx.currentTime);
+  g.gain.linearRampToValueAtTime(volCible, ctx.currentTime + fonduIn);
+  g.gain.linearRampToValueAtTime(0, ctx.currentTime + duree);
+  g.connect(master);
+  const src = ctx.createBufferSource();
+  src.buffer = bruitBlanc(); src.loop = true;
+  const f = ctx.createBiquadFilter(); f.type='lowpass'; f.frequency.value=filtreHz;
+  src.connect(f); f.connect(g);
+  src.start(); src.stop(ctx.currentTime + duree);
+  actifs.push({src, g});
+}
+function oiseaux(duree, volCible) {
+  const fin = ctx.currentTime + duree;
+  function gazouillis() {
+    if (ctx.currentTime >= fin || !actifsEnCours) return;
+    const nb = 2 + Math.floor(Math.random()*3);
+    for (let i=0;i<nb;i++) {
+      const t = ctx.currentTime + i*(.08+Math.random()*.06);
+      const o = ctx.createOscillator(); o.type='sine';
+      const base = 1800 + Math.random()*1500;
+      o.frequency.setValueAtTime(base, t);
+      o.frequency.exponentialRampToValueAtTime(base*(1.2+Math.random()*.5), t+.06);
+      o.frequency.exponentialRampToValueAtTime(base*.9, t+.12);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0, t);
+      g.gain.linearRampToValueAtTime(volCible*(.4+Math.random()*.5), t+.02);
+      g.gain.exponentialRampToValueAtTime(.001, t+.14);
+      o.connect(g); g.connect(master);
+      o.start(t); o.stop(t+.15);
+    }
+    timers.push(setTimeout(gazouillis, 500+Math.random()*1500));
+  }
+  gazouillis();
+}
+function setScene(emoji, nom) {
+  const sc = document.getElementById('scene');
+  sc.style.opacity = 0;
+  setTimeout(()=>{ sc.textContent = emoji; sc.style.opacity = 1; }, 600);
+  document.getElementById('sceneNom').textContent = nom;
+}
+
+/* 🌅 Fondu progressif du volume master (réveil en douceur) */
+function fonduVolume(dureeSec) {
+  if (fonduEnCours) clearInterval(fonduEnCours);
+  const debut = Date.now();
+  master.gain.value = 0;
+  fonduEnCours = setInterval(()=>{
+    const progres = Math.min((Date.now() - debut) / (dureeSec*1000), 1);
+    master.gain.value = progres < .5
+      ? 2*progres*progres
+      : 1 - Math.pow(-2*progres+2, 2)/2;
+    if (progres >= 1) clearInterval(fonduEnCours);
+  }, 100);
+}
+
+/* ============ LECTURE / BOUCLE ============ */
+let actifsEnCours = false;
+
+function demarrer() {
+  if (ctx.state === 'suspended') ctx.resume();
+  document.getElementById('play').disabled = true;
+  document.getElementById('stop').disabled = false;
+  jouerSequence();
+  if (loopMinutes > 0) {
+    loopTimer = setInterval(jouerSequence, loopMinutes*60000);
+    document.getElementById('loopInfo').textContent =
+      `🔁 Répétition toutes les ${loopMinutes >= 60 ? (loopMinutes/60)+' h' : loopMinutes+' min'}`;
+  }
+}
+
+function jouerSequence() {
+  actifsEnCours = true;
+  timers.forEach(clearTimeout); timers = [];
+  tempsFin = Math.round(ctx.currentTime + 60);
+  clearInterval(chrono); chrono = setInterval(majBarre, 500);
+
+  setScene('🐦', 'Chant des oiseaux');
+  oiseaux(25, .18);
+  couche(400, .04, 3, 25);
+
+  timers.push(setTimeout(()=>{
+    setScene('🍃', 'Vent dans les feuilles');
+    couche(900, .22, 5, 25);
+  }, 20000));
+
+  timers.push(setTimeout(()=>{
+    setScene('🏞️', 'Rivière qui coule');
+    couche(2200, .3, 4, 21);
+    if (loopMinutes > 0) timers.push(setTimeout(()=>setScene('🔁', 'Ça recommence...'), 55000));
+    else timers.push(setTimeout(()=>setScene('🌅', 'Fin... merci 🙏'), 55000));
+  }, 40000));
+
+  timers.push(setTimeout(()=>{
+    arreterSons();
+    actifsEnCours = false;
+    if (loopMinutes === 0) resetUI();
+  }, 61000));
+}
+
+function majBarre() {
+  const reste = tempsFin - Math.round(ctx.currentTime);
+  document.getElementById('timer').textContent =
+    Math.floor(Math.max(reste,0)/60) + ':' + String(Math.max(reste%60,0)).padStart(2,'0');
+  document.getElementById('barre').style.width = (Math.min((60-Math.max(reste,0))/60*100,100)) + '%';
+}
+
+function arreterSons() {
+  clearInterval(chrono); clearTimeout(loopTimer);
+  timers.forEach(clearTimeout); timers = [];
+  actifs.forEach(a => { try { a.src.stop(); } catch(e){} });
+  actifs = [];
+  if (fonduEnCours) clearInterval(fonduEnCours);
+  master.gain.value = 1;
+}
+function resetUI() {
+  document.getElementById('barre').style.width = '0%';
+  document.getElementById('timer').textContent = '1:00';
+  setScene('🌲', 'Prêt à démarrer');
+  document.getElementById('play').disabled = false;
+  document.getElementById('stop').disabled = true;
+}
+function toutArreter(manuel) {
+  arreterSons(); actifsEnCours = false;
+  if (manuel) document.getElementById('loopInfo').textContent = loopMinutes>0 ? `🔁 ${loopMinutes>=60?(loopMinutes/60)+' h':loopMinutes+' min'} — activé au prochain démarrage` : 'Lecture unique';
+  resetUI();
+}
+
+/* Options de boucle */
+document.querySelectorAll('#loopOpts button').forEach(b=>{
+  b.addEventListener('click', ()=>{
+    document.querySelectorAll('#loopOpts button').forEach(x=>x.classList.remove('sel'));
+    b.classList.add('sel');
+    loopMinutes = +b.dataset.min;
+    document.getElementById('loopInfo').textContent =
+      loopMinutes === 0 ? 'Lecture unique' :
+      `🔁 Répétition toutes les ${loopMinutes>=60?(loopMinutes/60)+' h':loopMinutes+' min'}`;
+    if (actifsEnCours) {
+      clearTimeout(loopTimer);
+      if (loopMinutes > 0) loopTimer = setInterval(jouerSequence, loopMinutes*60000);
+    }
+  });
+});
+
+/* ============ RÉVEILS ============ */
+let reveils = JSON.parse(localStorage.getItem('reveils') || '[]');
+let verifTimer = setInterval(verifierReveils, 5000);
+let dernierDeclenchement = {};
+
+function ajouterReveil(heure='07:00', jours=[true,true,true,true,true,false,false]) {
+  reveils.push({heure, jours, actif:true});
+  sauverEtAfficher();
+}
+function supprimerReveil(i) { reveils.splice(i,1); sauverEtAfficher(); }
+function sauverEtAfficher() {
+  localStorage.setItem('reveils', JSON.stringify(reveils));
+  afficherReveils();
+}
+function afficherReveils() {
+  const c = document.getElementById('listeReveils');
+  c.innerHTML = '';
+  reveils.forEach((r, i)=>{
+    const d = document.createElement('div');
+    d.className = 'reveil';
+    const btnsJours = JOURS.map((j, ji)=>
+      `<button class="${r.jours[ji]?'sel':''}" onclick="toggleJour(${i},${ji})">${j}</button>`
+    ).join('');
+    d.innerHTML = `
+      <div class="lignes">
+        <input type="time" value="${r.heure}" onchange="changerHeure(${i}, this.value)">
+        <button style="padding:8px 14px;font-size:12px;border-radius:10px;background:${r.actif?'#5ab87a':'#555'}" onclick="toggleActif(${i})">${r.actif?'ON':'OFF'}</button>
+      </div>
+      <div class="jours">${btnsJours}</div>
+      <div class="actions">
+        <button onclick="testSon()">🎧 Tester</button>
+        <button class="del" onclick="supprimerReveil(${i})">🗑 Supprimer</button>
+      </div>`;
+    c.appendChild(d);
+  });
+}
+function toggleJour(i, j) {
+  reveils[i].jours[j] = !reveils[i].jours[j];
+  if (!reveils[i].jours.some(x=>x)) reveils[i].actif = false;
+  sauverEtAfficher();
+}
+function toggleActif(i) { reveils[i].actif = !reveils[i].actif; sauverEtAfficher(); }
+function changerHeure(i, v) { reveils[i].heure = v; sauverEtAfficher(); }
+function testSon() {
+  if (ctx.state==='suspended') ctx.resume();
+  oiseaux(5, .2);
+}
+
+function verifierReveils() {
+  const maintenant = new Date();
+  const jourIdx = (maintenant.getDay() + 6) % 7; // 0 = lundi
+  const hhmm = String(maintenant.getHours()).padStart(2,'0') + ':' +
+               String(maintenant.getMinutes()).padStart(2,'0');
+  const cle = maintenant.toDateString() + ' ' + hhmm;
+
+  reveils.forEach(r=>{
+    if (r.actif && r.jours[jourIdx] && r.heure === hhmm && dernierDeclenchement[cle] !== true) {
+      dernierDeclenchement[cle] = true;
+      fonduVolume(60);   // 🌅 volume de 0 à 100% sur 60 secondes
+      demarrer();
+      if (navigator.vibrate) navigator.vibrate([300,100,300]);
+      setScene('⏰', 'Réveil nature en douceur...');
+    }
+  });
+}
+
+afficherReveils();
+</script>
+</body>
+</html>
